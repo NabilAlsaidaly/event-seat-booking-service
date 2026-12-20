@@ -2,7 +2,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { call, pool, run, hold, confirm, cancel } from "./client.mjs";
 import inventory from "../dist/inventory.js";
@@ -152,12 +152,14 @@ test("T3 • hard exit after the first offer write, restart and compete for the 
   try {
     await c.query("CREATE SCHEMA " + schema);
     await c.query("SET search_path TO " + schema);
-    await c.query(readFileSync("migrations/001_inventory.sql", "utf8"));
+    for (const file of readdirSync("migrations").sort())
+      await c.query(readFileSync("migrations/" + file, "utf8"));
     await c.query(readFileSync("seed.sql", "utf8"));
-    await c.query(`INSERT INTO holds(user_id,seat_ids,status,created_at,expires_at)
+    await c.query(`DELETE FROM seats WHERE section='C' AND id NOT IN ('C-1-1','C-1-2','C-1-4');
+   INSERT INTO holds(user_id,seat_ids,status,created_at,expires_at)
    VALUES('seller',ARRAY['C-1-1','C-1-2'],'cancelled',now(),now()+interval '10 minutes');
    INSERT INTO releases(section,hold_id) SELECT 'C',id FROM holds;
-   INSERT INTO waitlist(user_id,section,count) VALUES ('first','C',2),('second','C',2)`);
+   INSERT INTO waitlist(user_id,section,count) VALUES ('too-large','C',4),('first','C',2),('second','C',2)`);
     async function child(crash) {
       const script =
         "const {tick}=require('./dist/inventory');tick(" +
@@ -185,7 +187,7 @@ test("T3 • hard exit after the first offer write, restart and compete for the 
       [
         {
           user_id: "first",
-          entry_id: 1,
+          entry_id: 2,
           seat_ids: ["C-1-1", "C-1-2"],
           owned: ["C-1-1", "C-1-2"],
         },
@@ -195,7 +197,7 @@ test("T3 • hard exit after the first offer write, restart and compete for the 
       (await c.query("SELECT status FROM waitlist ORDER BY id")).rows.map(
         (x) => x.status,
       ),
-      ["offered", "waiting"],
+      ["waiting", "offered", "waiting"],
     );
   } finally {
     await c.query("DROP SCHEMA " + schema + " CASCADE");
@@ -232,6 +234,7 @@ test("T5 • concurrent replays, changed payload, ownership and confirm replay",
   assert.equal(a.status, 201);
   assert.equal(b.status, 201);
   assert.deepEqual(a.body, b.body);
+  assert.equal(JSON.stringify(a.body), JSON.stringify(b.body));
   assert.equal(
     (await pool.query("SELECT * FROM holds WHERE user_id=$1", [u])).rowCount,
     1,
@@ -272,4 +275,41 @@ test("All-or-nothing, one active hold and real cancellation to waitlist handoff"
   assert.equal((await call(c, "/me")).body.waitlist[0].position, 1);
   await call(c, "/waitlist/" + next.body.entryId, "DELETE");
   await cancel(b, offer.holdId);
+});
+
+test("Validation, failed replay, 24-hour key reuse and six-seat boundary", async () => {
+  const u = name("invalid");
+  for (const ids of [
+    [],
+    ["Z-1-1"],
+    ["A-1-1", "A-1-1"],
+    Array.from({ length: 7 }, (_, i) => "D-3-" + (i + 1)),
+  ])
+    assert.equal((await hold(u, ids)).status, 400);
+  const seller = name("seller");
+  const a = await hold(seller, ["D-5-5"]);
+  const first = await hold(u, ["D-5-5"], "k");
+  assert.equal(first.status, 409);
+  await cancel(seller, a.body.holdId);
+  const replay = await hold(u, ["D-5-5"], "k");
+  assert.equal(replay.status, 409);
+  assert.deepEqual(first.body, replay.body);
+  await pool.query(
+    "UPDATE replays SET valid_until=clock_timestamp()-interval '1 second' WHERE user_id=$1",
+    [u],
+  );
+  const r = await hold(
+    u,
+    Array.from({ length: 6 }, (_, i) => "D-3-" + (i + 1)),
+    "k",
+  );
+  assert.equal(r.status, 201);
+  const {
+    rows: [data],
+  } = await pool.query(
+    "SELECT expires_at-created_at=interval '10 minutes' AS duration FROM holds WHERE id=$1",
+    [r.body.holdId],
+  );
+  assert.ok(data.duration);
+  await cancel(u, r.body.holdId);
 });
