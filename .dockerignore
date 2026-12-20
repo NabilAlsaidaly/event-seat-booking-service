@@ -1,0 +1,6 @@
+.git
+node_modules
+dist
+web/.next
+.env*
+*.log
