@@ -1,0 +1,32 @@
+name: Verify the concert on a fresh Docker host
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start the complete stack
+        run: |
+          docker compose up -d --build
+          curl --retry 20 --retry-delay 2 --retry-all-errors -fsS -H 'X-User-Id: smoke' http://localhost:8080/health
+          curl --retry 20 --retry-delay 2 --retry-all-errors -fsS http://localhost:3000/ -o /dev/null
+          docker compose ps
+      - name: Test inventory, concurrency and worker recovery
+        run: docker compose exec -T api1 npm test
+      - name: Run 1000 buyers
+        run: docker compose exec -T api1 npm run load
+      - name: Diagnose failures
+        if: failure()
+        run: docker compose logs --tail 60
+      - name: Remove disposable data
+        if: always()
+        run: docker compose down -v
