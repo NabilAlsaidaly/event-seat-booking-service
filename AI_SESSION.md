@@ -77,3 +77,15 @@ AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
 ```
 
 After the storage fix, the complete suite and load script were rerun. [Recorded terminal results](RESULTS.md) include both load runs and the full final test summary.
+
+## Follow-up verification
+
+**Codex**
+
+> نُشر المشروع وتحققت من رابطَي المستودع وسجل الجلسة. سأحاول الآن تشغيل الاختبارات داخل Docker عبر GitHub Actions، لاستكمال التحقق الذي تعذّر محليًا.
+
+**Codex**
+
+> بدأ [اختبار Docker على GitHub](https://github.com/NabilAlsaidaly/event-seat-booking-service/actions/runs/50650855105) من نسخة جديدة من المستودع. اكتملت خطوة جلب الكود، ويجري تشغيل الخدمات. سأنتظر نتيجة اختبارات الحجز والحمل قبل إعطائك الأرقام التي تضعها في النموذج.
+
+The [Docker job](https://github.com/NabilAlsaidaly/event-seat-booking-service/actions/runs/50650855105/job/156291856494) subsequently succeeded. Its test and load output is preserved at the top of [RESULTS.md](RESULTS.md).
